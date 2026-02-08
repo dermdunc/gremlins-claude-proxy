@@ -1,0 +1,30 @@
+{
+  "name": "gremlins-claude-proxy",
+  "version": "1.0.0",
+  "description": "Local proxy to inject Bedrock guardrail headers for Claude Code",
+  "main": "dist/proxy.js",
+  "bin": {
+    "gremlins-claude-proxy": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/cli.js",
+    "proxy": "node dist/proxy-server.js",
+    "dev": "tsc && node dist/cli.js"
+  },
+  "dependencies": {
+    "@aws-crypto/sha256-js": "^5.2.0",
+    "@aws-sdk/credential-providers": "^3.0.0",
+    "@smithy/protocol-http": "^4.0.0",
+    "@smithy/signature-v4": "^4.0.0",
+    "https-proxy-agent": "^7.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "license": "MIT"
+}
