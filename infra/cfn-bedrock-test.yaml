@@ -1,0 +1,134 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Bedrock guardrail and IAM test role that reproduces the enterprise
+  guardrail-enforcing deny policy. Includes a broad Allow (simulating an
+  org-level grant) plus explicit Deny statements for missing or wrong
+  guardrail identifiers.
+
+Parameters:
+  GitHubOrg:
+    Type: String
+    Default: dermdunc
+  GitHubRepo:
+    Type: String
+    Default: gremlins-claude-proxy
+
+Resources:
+  # --- Guardrail ---
+  TestGuardrail:
+    Type: AWS::Bedrock::Guardrail
+    Properties:
+      Name: gremlins-proxy-test-guardrail
+      BlockedInputMessaging: Input blocked by guardrail.
+      BlockedOutputsMessaging: Output blocked by guardrail.
+      Description: Minimal guardrail for IAM enforcement testing
+
+  # Publish version 1 so IAM conditions reference an immutable version,
+  # matching enterprise practice (DRAFT is mutable and may behave
+  # differently in IAM condition evaluation).
+  TestGuardrailVersion:
+    Type: AWS::Bedrock::GuardrailVersion
+    Properties:
+      GuardrailIdentifier: !GetAtt TestGuardrail.GuardrailArn
+      Description: Published version 1 for IAM enforcement testing
+
+  # --- IAM Role (restricted, assumed by test scripts) ---
+  TestRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: bedrock-test-restricted-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub arn:aws:iam::${AWS::AccountId}:root
+            Action: sts:AssumeRole
+            Condition:
+              StringLike:
+                aws:PrincipalArn: !Sub arn:aws:iam::${AWS::AccountId}:role/github-actions-deploy
+
+  # --- IAM Policy: Enterprise guardrail enforcement pattern ---
+  #
+  # This mirrors a real enterprise setup:
+  #   1. Broad Allow — simulates an org/team-level grant on Bedrock invoke
+  #   2. Deny (Null) — explicit deny when guardrail header is absent entirely
+  #   3. Deny (StringNotEquals) — explicit deny when wrong guardrail is specified
+  #   4. Allow ApplyGuardrail — needed for guardrail evaluation
+  #
+  # Without statements 2+3, a caller could invoke models without guardrails.
+  # The proxy fixes this by injecting the correct guardrail headers.
+  BedrockInvokePolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: bedrock-guardrail-enforcement
+      Roles:
+        - !Ref TestRole
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          # 1. Broad Allow — simulates org-level or team-level Bedrock access.
+          #    Without the Deny statements below, this would let callers invoke
+          #    models without any guardrail.
+          - Sid: BroadAllowInvoke
+            Effect: Allow
+            Action:
+              - bedrock:InvokeModel
+              - bedrock:InvokeModelWithResponseStream
+            Resource:
+              - !Sub arn:aws:bedrock:us-east-1::foundation-model/*
+              - !Sub arn:aws:bedrock:us-east-1:${AWS::AccountId}:inference-profile/*
+              - !Sub arn:aws:bedrock:us:${AWS::AccountId}:inference-profile/*
+
+          # 2. Deny when guardrail identifier is MISSING from the request.
+          #    This catches the case where a client (e.g. Claude Code) calls
+          #    Bedrock without any guardrail headers at all.
+          - Sid: DenyMissingGuardrail
+            Effect: Deny
+            Action:
+              - bedrock:InvokeModel
+              - bedrock:InvokeModelWithResponseStream
+            Resource: '*'
+            Condition:
+              'Null':
+                bedrock:GuardrailIdentifier: 'true'
+
+          # 3. Deny when a WRONG guardrail is specified.
+          #    This catches the case where a client specifies a different
+          #    guardrail than the one mandated by the organization.
+          - Sid: DenyWrongGuardrail
+            Effect: Deny
+            Action:
+              - bedrock:InvokeModel
+              - bedrock:InvokeModelWithResponseStream
+            Resource: '*'
+            Condition:
+              StringNotEquals:
+                bedrock:GuardrailIdentifier: !Sub '${TestGuardrail.GuardrailArn}:${TestGuardrailVersion.Version}'
+
+          # 4. Allow the guardrail evaluation itself
+          - Sid: AllowApplyGuardrail
+            Effect: Allow
+            Action:
+              - bedrock:ApplyGuardrail
+            Resource: !GetAtt TestGuardrail.GuardrailArn
+
+Outputs:
+  GuardrailId:
+    Description: Guardrail ID
+    Value: !GetAtt TestGuardrail.GuardrailId
+  GuardrailArn:
+    Description: Guardrail ARN (without version)
+    Value: !GetAtt TestGuardrail.GuardrailArn
+  GuardrailArnWithVersion:
+    Description: Guardrail ARN with published version (use as BEDROCK_GUARDRAIL_IDENTIFIER)
+    Value: !Sub '${TestGuardrail.GuardrailArn}:${TestGuardrailVersion.Version}'
+  GuardrailVersion:
+    Description: Published guardrail version number
+    Value: !GetAtt TestGuardrailVersion.Version
+  TestRoleArn:
+    Description: ARN of the restricted test role
+    Value: !GetAtt TestRole.Arn
+  Region:
+    Description: AWS region
+    Value: us-east-1

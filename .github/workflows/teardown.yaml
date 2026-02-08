@@ -1,0 +1,60 @@
+name: Teardown Test Infrastructure
+
+on:
+  workflow_dispatch:
+    inputs:
+      delete_oidc:
+        description: 'Also delete the OIDC provider stack? (WARNING: affects all repos using it)'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+
+jobs:
+  teardown:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Delete bedrock-test stack
+        run: |
+          echo "Deleting bedrock-test-infra stack..."
+          aws cloudformation delete-stack \
+            --stack-name bedrock-test-infra \
+            --region "${AWS_REGION}"
+
+          echo "Waiting for stack deletion..."
+          aws cloudformation wait stack-delete-complete \
+            --stack-name bedrock-test-infra \
+            --region "${AWS_REGION}"
+
+          echo "Stack deleted successfully."
+
+      - name: Delete OIDC stack (if requested)
+        if: inputs.delete_oidc == 'true'
+        run: |
+          echo "WARNING: Deleting OIDC provider stack. This will break OIDC auth for all repos."
+          aws cloudformation delete-stack \
+            --stack-name github-oidc \
+            --region "${AWS_REGION}"
+
+          aws cloudformation wait stack-delete-complete \
+            --stack-name github-oidc \
+            --region "${AWS_REGION}"
+
+          echo "OIDC stack deleted."
