@@ -6,8 +6,13 @@
   "bin": {
     "gremlins-claude-proxy": "./dist/cli.js"
   },
+  "files": [
+    "dist/",
+    "scripts/"
+  ],
   "scripts": {
     "build": "tsc",
+    "prepublishOnly": "npm run build",
     "start": "node dist/cli.js",
     "proxy": "node dist/proxy-server.js",
     "dev": "tsc && node dist/cli.js",

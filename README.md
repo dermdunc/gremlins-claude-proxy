@@ -38,9 +38,9 @@ npm start
 
 ## Documentation
 
-- **[Problem Statement](docs/PROBLEM_STATEMENT.md)** — Why this proxy exists: the IAM enforcement problem, root cause analysis, and upstream fix status
-- **[Architecture](docs/ARCHITECTURE.md)** — System design, request flow, security architecture, threat model, and design decisions
-- **[Developer Guide](docs/DEVELOPER_GUIDE.md)** — Installation, Artifactory setup, running modes, corporate proxy, AWS integration tests, troubleshooting
+- **[Developer Guide](docs/DEVELOPER_GUIDE.md)** — Platform setup (macOS/Windows), Artifactory, corporate proxy, packaging for non-dev users, troubleshooting
+- **[Architecture](docs/ARCHITECTURE.md)** — System design, request flow, security architecture, corporate proxy coexistence, design decisions
+- **[Problem Statement](docs/PROBLEM_STATEMENT.md)** — The IAM enforcement problem, root cause analysis, upstream fix status
 - **[Contributing](CONTRIBUTING.md)** — How to contribute (keep it simple, keep it deletable)
 
 ## Project Structure
@@ -67,6 +67,9 @@ npm start
 │   └── scripts/
 │       ├── test-without-proxy.sh  # Proves denial without proxy
 │       └── test-with-proxy.sh     # Proves success with proxy
+├── scripts/
+│   ├── run.sh              # One-click launcher (macOS / Linux)
+│   └── run.ps1             # One-click launcher (Windows PowerShell)
 ├── .github/workflows/
 │   ├── ci.yaml             # Build + unit tests on PRs and pushes
 │   ├── deploy.yaml         # Deploy test infrastructure

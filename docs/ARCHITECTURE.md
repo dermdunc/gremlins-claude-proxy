@@ -106,6 +106,56 @@ The original request from Claude Code arrives with a valid SigV4 signature — b
 
 This is functionally identical to what the Anthropic SDK will do once [PR #899](https://github.com/anthropics/anthropic-sdk-typescript/pull/899) merges — inject headers before signing.
 
+## Corporate Proxy Coexistence
+
+Enterprise endpoints commonly run a local proxy agent on `127.0.0.1` (Zscaler, Netskope, Broadcom/Symantec Web Security). This means both the guardrail proxy and the enterprise proxy share the loopback address. This works correctly because the two proxies serve different roles on different ports, and the `NO_PROXY` isolation ensures no routing conflicts.
+
+### Traffic Flow with Local Enterprise Proxy
+
+```
+Claude Code process
+  │
+  │  ANTHROPIC_BEDROCK_BASE_URL = http://127.0.0.1:{ephemeral}
+  │  HTTPS_PROXY                = http://127.0.0.1:9000      (enterprise agent)
+  │  NO_PROXY                   = localhost,127.0.0.1
+  │
+  ├─ Bedrock API requests
+  │    → destination is 127.0.0.1 → matches NO_PROXY → direct connect
+  │    → arrives at guardrail proxy (127.0.0.1:{ephemeral})             ✓
+  │
+  └─ Other HTTPS traffic (telemetry, update checks)
+       → destination is external hostname → does NOT match NO_PROXY
+       → routed through HTTPS_PROXY (127.0.0.1:9000)                   ✓
+
+Guardrail proxy process
+  │
+  │  Uses https-proxy-agent explicitly — does NOT consult NO_PROXY
+  │
+  └─ Outbound to Bedrock
+       → https-proxy-agent connects directly to HTTPS_PROXY URL
+       → CONNECT tunnel through enterprise proxy → bedrock-runtime.{region}.amazonaws.com  ✓
+```
+
+### Why This Doesn't Conflict
+
+| Concern | Resolution |
+|---------|------------|
+| Same loopback address | Different ports. Guardrail proxy uses ephemeral port (OS-assigned). Enterprise proxy uses its own fixed port (e.g. 9000, 9400, 8080). |
+| `NO_PROXY` blocks enterprise proxy | `NO_PROXY` only affects Claude Code's HTTP client routing — it tells Claude Code "don't send requests **to** `127.0.0.1` through HTTPS_PROXY." It does not prevent connections **to** the enterprise proxy. Claude Code's non-Bedrock traffic (external hosts) still routes through HTTPS_PROXY. |
+| `https-proxy-agent` and NO_PROXY | The guardrail proxy uses `https-proxy-agent` explicitly. This agent connects directly to the specified proxy URL regardless of `NO_PROXY` environment variables. The outbound leg always reaches the enterprise proxy. |
+| Transparent interception | Some enterprise agents intercept all traffic transparently (not via HTTPS_PROXY). In this case, the guardrail proxy's outbound HTTPS connections are intercepted automatically. Set `NODE_EXTRA_CA_CERTS` to trust the enterprise CA if TLS inspection is enabled. |
+
+### `NO_PROXY` Implementation Detail
+
+The CLI wrapper (`cli.ts`) sets both `NO_PROXY` and `no_proxy` (some HTTP clients only check lowercase) in the child process environment. It appends to any existing value rather than replacing it:
+
+```
+Existing: NO_PROXY=internal.corp.com
+Result:   NO_PROXY=internal.corp.com,localhost,127.0.0.1
+```
+
+This preserves any enterprise-specific NO_PROXY entries while ensuring the guardrail proxy is always reachable without routing through the corporate proxy.
+
 ## Security Architecture
 
 ### Threat Model
