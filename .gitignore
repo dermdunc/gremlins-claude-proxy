@@ -1,0 +1,15 @@
+context/
+.DS_Store
+node_modules/
+dist/
+
+# Secrets / credentials — never commit these
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+
+# Temp files from test scripts
+/tmp/proxy-test-response.json
