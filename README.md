@@ -75,6 +75,7 @@ npm start
 │   ├── deploy.yaml         # Deploy test infrastructure
 │   ├── teardown.yaml       # Destroy test infrastructure
 │   └── test.yaml           # Run integration tests
+├── CLAUDE.md               # Agent context for Claude Code
 ├── CONTRIBUTING.md
 ├── .env.example
 └── package.json
