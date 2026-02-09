@@ -4,80 +4,83 @@ set -euo pipefail
 # =============================================================================
 # gremlins-claude-proxy — One-Click Launcher (macOS / Linux)
 #
-# Edit the configuration below, then run:
+# For end users: just run this script. If your platform team has placed a
+# .env file in the project root, it will be loaded automatically — you don't
+# need to configure anything except AWS credentials.
+#
 #   bash scripts/run.sh
 #
-# This script checks prerequisites, builds if needed, and launches the proxy
-# with Claude Code.
+# For platform engineers: copy .env.example to .env, fill in your org's
+# guardrail details, and distribute the repo. Users run this script as-is.
 # =============================================================================
 
 # ---------------------------------------------------------------------------
-# CONFIGURATION — Edit these values for your environment
+# Find project root and load config
 # ---------------------------------------------------------------------------
 
-# Required: Your Bedrock guardrail ARN (with version suffix)
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+# Auto-load .env if present (platform engineer pre-configures this)
+if [ -f "${PROJECT_DIR}/.env" ]; then
+  set -a
+  # shellcheck source=/dev/null
+  source "${PROJECT_DIR}/.env"
+  set +a
+fi
+
+# ---------------------------------------------------------------------------
+# FALLBACK CONFIGURATION — Only used if .env is not present.
+# Platform engineers: prefer using .env over editing this section.
+# ---------------------------------------------------------------------------
+
 export BEDROCK_GUARDRAIL_IDENTIFIER="${BEDROCK_GUARDRAIL_IDENTIFIER:-}"
-
-# Required: Guardrail version number
 export BEDROCK_GUARDRAIL_VERSION="${BEDROCK_GUARDRAIL_VERSION:-}"
-
-# Required: AWS region where your guardrail is deployed
 export AWS_REGION="${AWS_REGION:-us-east-1}"
-
-# Optional: Corporate HTTPS proxy (uncomment if needed)
 # export HTTPS_PROXY="http://proxy.corp.example.com:8080"
-
-# Optional: Corporate CA cert for TLS-inspecting proxies (uncomment if needed)
 # export NODE_EXTRA_CA_CERTS="/path/to/corporate-ca-bundle.pem"
-
-# Optional: Enable guardrail trace output for debugging
 # export BEDROCK_TRACE="ENABLED"
 
 # ---------------------------------------------------------------------------
-# PREFLIGHT CHECKS — Do not edit below this line
+# PREFLIGHT CHECKS
 # ---------------------------------------------------------------------------
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[0;33m'
-NC='\033[0m' # No Color
+NC='\033[0m'
 
 error() { echo -e "${RED}ERROR: $1${NC}" >&2; exit 1; }
 warn()  { echo -e "${YELLOW}WARN:  $1${NC}" >&2; }
 ok()    { echo -e "${GREEN}OK:    $1${NC}"; }
 
-# Find the project root (relative to this script)
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-
 echo "gremlins-claude-proxy launcher"
 echo "=============================="
 echo ""
 
-# Check Node.js
+# Node.js
 if ! command -v node &> /dev/null; then
   error "Node.js is not installed. Install it with: brew install node@20"
 fi
-
 NODE_VERSION=$(node --version | sed 's/v//' | cut -d. -f1)
 if [ "${NODE_VERSION}" -lt 18 ]; then
   error "Node.js >= 18 required (found v${NODE_VERSION}). Upgrade with: brew install node@20"
 fi
 ok "Node.js $(node --version)"
 
-# Check npm
+# npm
 if ! command -v npm &> /dev/null; then
   error "npm is not installed."
 fi
 ok "npm $(npm --version)"
 
-# Check claude
+# claude
 if ! command -v claude &> /dev/null; then
   error "'claude' command not found on PATH. Install Claude Code first."
 fi
 ok "claude found at $(which claude)"
 
-# Check AWS credentials
+# AWS credentials
 if ! command -v aws &> /dev/null; then
   warn "AWS CLI not installed — credentials must be set via environment variables."
 else
@@ -89,14 +92,22 @@ else
   fi
 fi
 
-# Check required config
+# Config loaded?
+if [ -f "${PROJECT_DIR}/.env" ]; then
+  ok "Config loaded from .env"
+else
+  warn "No .env file found — using environment variables or script defaults."
+fi
+
+# Required config
 if [ -z "${BEDROCK_GUARDRAIL_IDENTIFIER}" ]; then
-  error "BEDROCK_GUARDRAIL_IDENTIFIER is not set. Edit this script or set the environment variable."
+  error "BEDROCK_GUARDRAIL_IDENTIFIER is not set.\n       Ask your platform team for the .env file, or set the env var."
 fi
 if [ -z "${BEDROCK_GUARDRAIL_VERSION}" ]; then
-  error "BEDROCK_GUARDRAIL_VERSION is not set. Edit this script or set the environment variable."
+  error "BEDROCK_GUARDRAIL_VERSION is not set.\n       Ask your platform team for the .env file, or set the env var."
 fi
 ok "Guardrail: ${BEDROCK_GUARDRAIL_IDENTIFIER} (v${BEDROCK_GUARDRAIL_VERSION})"
+ok "Region:    ${AWS_REGION}"
 
 echo ""
 
@@ -107,13 +118,13 @@ echo ""
 cd "${PROJECT_DIR}"
 
 if [ ! -d "node_modules" ]; then
-  echo "Installing dependencies..."
+  echo "Installing dependencies (first run)..."
   npm install
   echo ""
 fi
 
 if [ ! -f "dist/cli.js" ]; then
-  echo "Building proxy..."
+  echo "Building proxy (first run)..."
   npm run build
   echo ""
 fi

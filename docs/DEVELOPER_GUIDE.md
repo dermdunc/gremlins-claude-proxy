@@ -313,83 +313,139 @@ For automated publishing in a CI pipeline:
 
 ## Packaging & Distribution for Non-Dev Users
 
-For users who aren't developers and shouldn't need to think about npm, git, or build tools.
+This is a **short-term workaround**. The distribution model should optimize for: least friction to get running, least maintenance burden, easiest to remove when the SDK fix ships. Avoid building elaborate distribution infrastructure for a temporary tool.
 
-### Option 1: Global npm Install (Recommended)
+### Key Principle: Separate Org Config from User Setup
 
-**Best for:** Organizations where Node.js is already on developer machines.
+The guardrail ARN, version, and region are **organizational settings** — the same for everyone. Only AWS credentials are per-user. The platform engineer should configure the org settings once; end users should never need to know the guardrail ARN.
 
-The platform engineer publishes to Artifactory (see above), then distributes a one-liner:
+The wrapper scripts (`scripts/run.sh`, `scripts/run.ps1`) auto-load a `.env` file from the project root. This is the configuration handoff point:
+
+```
+Platform engineer creates .env    →    End user just runs the script
+(guardrail ARN, region, proxy)         (only needs AWS credentials)
+```
+
+### Recommended: Git Clone + `.env` File (Least Friction)
+
+**Best for most teams.** No Artifactory publishing, no npm global install, no packaging infrastructure. Appropriate for a temporary workaround.
+
+**Platform engineer (one-time setup):**
+
+```bash
+# 1. Clone the repo to an internal location (Artifactory Git, GitLab, shared drive)
+git clone https://github.com/dermdunc/gremlins-claude-proxy.git
+
+# 2. Create the org config
+cp .env.example .env
+
+# 3. Edit .env with your org's values
+#    BEDROCK_GUARDRAIL_IDENTIFIER=arn:aws:bedrock:us-east-1:123456789012:guardrail/abc123:1
+#    BEDROCK_GUARDRAIL_VERSION=1
+#    AWS_REGION=us-east-1
+#    HTTPS_PROXY=http://127.0.0.1:9000           (if applicable)
+#    NODE_EXTRA_CA_CERTS=/path/to/corp-ca.pem     (if TLS inspection)
+```
+
+**Distribute to end users** — share the repo URL and the `.env` file via your internal channel (Confluence, Teams, email). The `.env` file is gitignored so it won't leak to public repos.
+
+**End user setup (one-time):**
+
+```bash
+# macOS / Linux
+git clone https://internal-git.corp.example.com/platform/gremlins-claude-proxy.git
+cd gremlins-claude-proxy
+# Drop the .env file from your platform team into the project root
+bash scripts/run.sh
+```
+
+```powershell
+# Windows
+git clone https://internal-git.corp.example.com/platform/gremlins-claude-proxy.git
+cd gremlins-claude-proxy
+# Drop the .env file from your platform team into the project root
+.\scripts\run.ps1
+```
+
+The wrapper script handles everything: checks Node.js, installs deps on first run, builds on first run, loads `.env`, launches the proxy + Claude Code. Subsequent runs skip install/build.
+
+**End user daily usage:**
+
+```bash
+cd gremlins-claude-proxy
+bash scripts/run.sh
+```
+
+That's it. One command, every day.
+
+**When the SDK fix ships (removal):**
+
+```bash
+# Stop using the proxy, run Claude Code directly
+export BEDROCK_GUARDRAIL_IDENTIFIER="arn:aws:bedrock:us-east-1:123456789012:guardrail/abc123:1"
+export BEDROCK_GUARDRAIL_VERSION="1"
+claude
+
+# Delete the proxy
+rm -rf gremlins-claude-proxy/
+```
+
+### Alternative: Global npm Install via Artifactory
+
+**Best for:** Organizations that already have Artifactory npm repos set up and want a cleaner install UX. More infrastructure overhead than git clone.
+
+Platform engineer publishes once (see [Artifactory Setup](#enterprise-artifactory-setup)), then distributes a one-liner:
 
 ```bash
 npm install -g gremlins-claude-proxy
 ```
 
-Users get a `gremlins-claude-proxy` command they can run directly. No git clone, no build.
-
-### Option 2: Pre-Built Tarball
-
-**Best for:** Air-gapped environments or users without Artifactory access.
-
-The platform engineer builds and packs on a connected machine:
+Users get a `gremlins-claude-proxy` command. They still need to set env vars (no `.env` auto-loading for global installs):
 
 ```bash
+# Add to ~/.bashrc or ~/.zshrc (platform engineer distributes this snippet)
+export BEDROCK_GUARDRAIL_IDENTIFIER="arn:aws:bedrock:us-east-1:123456789012:guardrail/abc123:1"
+export BEDROCK_GUARDRAIL_VERSION="1"
+export AWS_REGION="us-east-1"
+```
+
+Then daily usage is just:
+
+```bash
+gremlins-claude-proxy
+```
+
+### Alternative: Pre-Built Tarball (Air-Gapped)
+
+**Best for:** Environments with no network access. Platform engineer builds once, distributes a file.
+
+```bash
+# On a connected machine
 git clone https://github.com/dermdunc/gremlins-claude-proxy.git
 cd gremlins-claude-proxy
 npm ci && npm run build && npm pack
 # Produces: gremlins-claude-proxy-1.0.0.tgz
 ```
 
-Distribute the `.tgz` file. Users install it:
+Distribute the `.tgz`. Users install:
 
 ```bash
 npm install -g gremlins-claude-proxy-1.0.0.tgz
 gremlins-claude-proxy
 ```
 
-### Option 3: Wrapper Scripts
+### Not Recommended: Docker
 
-**Best for:** Users who have Node.js but want a double-click / single-command experience.
-
-The `scripts/` directory includes:
-- `scripts/run.sh` — macOS / Linux
-- `scripts/run.ps1` — Windows (PowerShell)
-
-These handle prerequisite checks, environment setup, build-if-needed, and launch. Users edit the guardrail config at the top of the script and run it.
-
-### Option 4: Docker
-
-**Best for:** Environments where Docker is standard and AWS credential passing is already solved.
-
-```dockerfile
-FROM node:20-alpine
-WORKDIR /app
-COPY package*.json ./
-RUN npm ci --production
-COPY dist/ ./dist/
-ENTRYPOINT ["node", "dist/cli.js"]
-```
-
-```bash
-docker build -t gremlins-claude-proxy .
-docker run -it --rm --network host \
-  -e BEDROCK_GUARDRAIL_IDENTIFIER="..." \
-  -e BEDROCK_GUARDRAIL_VERSION="1" \
-  -e AWS_REGION="us-east-1" \
-  -v "$HOME/.aws:/root/.aws:ro" \
-  gremlins-claude-proxy
-```
-
-**Caveat:** Docker adds complexity for credential management (mount `~/.aws`, pass env vars, or use EC2 instance profile). Only recommended if your team already uses Docker for dev tooling.
+Docker adds credential management complexity (mount `~/.aws`, pass env vars, configure `--network host` for loopback). For a temporary proxy that runs on localhost, the overhead isn't justified. Only consider if your org mandates Docker for all tooling.
 
 ### Comparison
 
-| Option | Prerequisites | Build Required | Updatable | Best For |
-|--------|---------------|----------------|-----------|----------|
-| Global npm install | Node.js, Artifactory access | No | `npm update -g` | Most teams |
-| Pre-built tarball | Node.js | No | Re-distribute `.tgz` | Air-gapped |
-| Wrapper scripts | Node.js, git clone | Auto on first run | `git pull` | Quick start |
-| Docker | Docker | `docker build` | Rebuild image | Docker-native teams |
+| Option | User Setup | Org Config | Infra Needed | Removal |
+|--------|-----------|-----------|--------------|---------|
+| **Git clone + .env** | `git clone` + `bash scripts/run.sh` | `.env` file | Git repo (internal) | `rm -rf` |
+| Global npm install | `npm install -g` + shell profile env vars | Shell snippet | Artifactory npm repos | `npm uninstall -g` |
+| Pre-built tarball | `npm install -g *.tgz` + shell profile env vars | Shell snippet | File share | `npm uninstall -g` |
+| Docker | `docker run` with env/volume flags | Dockerfile | Container registry | `docker rmi` |
 
 ---
 
